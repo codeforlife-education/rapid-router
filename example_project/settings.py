@@ -93,6 +93,11 @@ MIDDLEWARE = [
 ]
 
 ALLOWED_HOSTS = ["*"]
+
+# The new Rapid Router frontend's Node server forwards the requests it has no
+# route for to this app, passing the browser's host in X-Forwarded-Host. Trust
+# it so CSRF origin checks and absolute URLs use the host the browser sees.
+USE_X_FORWARDED_HOST = True
 PIPELINE_ENABLED = False
 
 PIPELINE = {
