@@ -10,6 +10,7 @@ from django.urls import path
 from game.views.api_spa import (
     CsrfCookieView,
     DefaultLevelLocksView,
+    LevelMetricsView,
     SessionView,
     login_required_redirect,
 )
@@ -21,6 +22,11 @@ urlpatterns = [
         "default-levels/locks/",
         DefaultLevelLocksView.as_view(),
         name="api-spa-default-level-locks",
+    ),
+    path(
+        "level-metrics/",
+        LevelMetricsView.as_view(),
+        name="api-spa-level-metrics",
     ),
     path(
         "login-required/",

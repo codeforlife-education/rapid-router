@@ -19,19 +19,23 @@ Conventions:
 """
 
 from django.contrib import messages
+from django.db import transaction
+from django.db.models import F
 from django.middleware.csrf import get_token
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.authentication import SessionAuthentication
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from game.models import Level
+from game.cache import cached_default_level
+from game.models import DailyActivity, Level, LevelMetrics
 
 # The groups of default levels, as the SPA names them. Default levels are
 # identified by number within their group. Their Level names are the number
@@ -206,3 +210,102 @@ def login_required_redirect(request):
         )
 
     return redirect(group["levels_url"])
+
+
+# The longest an attempt can count as taking. Longer ones (e.g. a level left
+# open overnight) are clamped, so they don't inflate the class's time spent.
+MAX_ATTEMPT_SECONDS = 60 * 60
+
+
+def get_max_score(level):
+    """
+    The most a run of the level can score: the route score is out of 20 for the
+    first 12 levels and out of 10 otherwise, and the algorithm score is out of
+    10. Either can be disabled.
+    """
+
+    route = 0 if level.disable_route_score else (20 if level.id < 13 else 10)
+    algorithm = 0 if level.disable_algorithm_score else 10
+    return route + algorithm
+
+
+class LevelMetricsSerializer(serializers.Serializer):
+    group = serializers.ChoiceField(choices=list(DEFAULT_LEVEL_GROUPS))
+    number = serializers.IntegerField(min_value=1)
+    score = serializers.IntegerField(min_value=0)
+    time_spent = serializers.IntegerField(min_value=0)
+
+    def validate(self, attrs):
+        group = DEFAULT_LEVEL_GROUPS[attrs["group"]]
+        if attrs["number"] > group["max_number"]:
+            raise ValidationError(
+                {"number": [f"Must be at most {group['max_number']}."]}
+            )
+        return attrs
+
+
+class LevelMetricsView(SpaAPIView):
+    """
+    Records a student's attempt at a default level: adds to their LevelMetrics
+    for the level (attempt count, time spent and, if beaten, top score) and to
+    the level's DailyActivity count. The SPA sends every run, with a score of 0
+    if the level wasn't completed.
+
+    Only school students and independent learners are recorded. Nothing is
+    saved unless every check passes: 403 for anyone else or for a level locked
+    for the student's class, 400 for an unknown group, a number or score out
+    of range or a negative time, and 404 for a level that doesn't exist.
+    """
+
+    def post(self, request):
+        serializer = LevelMetricsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        session_user = get_session_user(request.user)
+        if session_user is None or session_user["type"] not in ("student", "indy"):
+            raise PermissionDenied("Only students' attempts are recorded.")
+        student = request.user.userprofile.student
+
+        group = DEFAULT_LEVEL_GROUPS[data["group"]]
+        level = cached_default_level(str(data["number"] + group["name_offset"]))
+
+        klass = student.class_field
+        if klass is not None and level.locked_for_class.filter(id=klass.id).exists():
+            raise PermissionDenied("This level is locked for your class.")
+
+        score = data["score"]
+        max_score = get_max_score(level)
+        if score > max_score:
+            raise ValidationError({"score": [f"Must be at most {max_score}."]})
+
+        time_spent = min(data["time_spent"], MAX_ATTEMPT_SECONDS)
+
+        with transaction.atomic():
+            level_metrics, created = LevelMetrics.objects.update_or_create(
+                level=level,
+                student=student,
+                defaults={
+                    "time_spent": F("time_spent") + time_spent,
+                    "attempt_count": F("attempt_count") + 1,
+                },
+                create_defaults={
+                    "level": level,
+                    "student": student,
+                    "top_score": score,
+                    "time_spent": time_spent,
+                    "attempt_count": 1,
+                },
+            )
+            if not created and score > level_metrics.top_score:
+                level_metrics.top_score = score
+                level_metrics.save(update_fields=["top_score"])
+
+            DailyActivity.objects.update_or_create(
+                date=timezone.now().date(),
+                level=level,
+                defaults={"count": F("count") + 1},
+                create_defaults={"count": 1},
+            )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
