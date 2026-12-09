@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.12.20 (2026-12-09)
+
+### Bug Fixes
+
+- Install latest portal
+  ([`caddcd3`](https://github.com/codeforlife-education/rapid-router/commit/caddcd3522931670a244cbd7f037ca562c8badc7))
+
+
 ## v7.12.19 (2026-12-09)
 
 ### Bug Fixes

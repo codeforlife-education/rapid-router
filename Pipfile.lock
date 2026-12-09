@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "c3ec60fd909c6f55773c22e1de6d94f4066f9a7d12dec92524e250d565fd259b"
+            "sha256": "bd2fb4e547ec179b1b30445fdeddd919a99cfa5b89b2c1b0bc5cdce7e10c981f"
         },
         "pipfile-spec": 6,
         "requires": {
@@ -1925,11 +1925,11 @@
         },
         "codeforlife-portal": {
             "hashes": [
-                "sha256:015dc826ba640d6ac1ad8a67fa6b2a7cb6f12c5cd560aa91c435492d103b0203",
-                "sha256:4c1298379af4add900417f88a6fd54fa06568f76e412465bc2e4a6c8c3427d81"
+                "sha256:0f967d1b12f2352da2a788b034880176bf15cc52f4e9a8904f6a366a6b4df483",
+                "sha256:faf2445352cced3ddb3faa839834fed73bd6e51cff3ce979b4b1ae22b738985d"
             ],
             "index": "pypi",
-            "version": "==8.15.23"
+            "version": "==8.15.24"
         },
         "coverage": {
             "extras": [
