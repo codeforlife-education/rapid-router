@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v7.12.21 (2026-12-16)
+
+### Bug Fixes
+
+- Install latest portal and package
+  ([`1155743`](https://github.com/codeforlife-education/rapid-router/commit/1155743a7823656a2e9c6278153a89c195d196ed))
+
+
 ## v7.12.20 (2026-12-09)
 
 ### Bug Fixes
