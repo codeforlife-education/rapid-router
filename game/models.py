@@ -244,6 +244,11 @@ class Level(EncryptedModel):
         null=True,
         default=None,
     )
+    # The level as the new Rapid Router frontend draws it (its
+    # `ExportedOrthogonalTilemap`). Null until it's converted from the legacy
+    # fields above (see game/tilemap_converter.py), and reset to null whenever
+    # the legacy editor changes them.
+    tilemap = models.JSONField(blank=True, null=True, default=None)
 
     # --------------------------------------------------------------------------
     # Subtitle

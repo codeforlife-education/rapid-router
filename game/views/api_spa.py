@@ -26,6 +26,8 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
+from game.cache import cached_default_level
+from game.models import DailyActivity, Level, LevelMetrics
 from rest_framework import serializers, status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -34,14 +36,15 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from game.cache import cached_default_level
-from game.models import DailyActivity, Level, LevelMetrics
-
 # The groups of default levels, as the SPA names them. Default levels are
 # identified by number within their group. Their Level names are the number
 # plus the group's offset (e.g. Python Den level 3 is named "1003").
 DEFAULT_LEVEL_GROUPS = {
-    "rapid_router": {"name_offset": 0, "max_number": 79, "levels_url": "levels"},
+    "rapid_router": {
+        "name_offset": 0,
+        "max_number": 79,
+        "levels_url": "levels",
+    },
     "python_den": {
         "name_offset": 1000,
         "max_number": 49,
@@ -168,9 +171,9 @@ class DefaultLevelLocksView(SpaAPIView):
             return Response({"locked": []})
 
         klass = request.user.userprofile.student.class_field
-        names = Level.objects.filter(default=True, locked_for_class=klass).values_list(
-            "_name_plain", flat=True
-        )
+        names = Level.objects.filter(
+            default=True, locked_for_class=klass
+        ).values_list("_name_plain", flat=True)
 
         locked = []
         for name in names:
@@ -263,7 +266,10 @@ class LevelMetricsView(SpaAPIView):
         data = serializer.validated_data
 
         session_user = get_session_user(request.user)
-        if session_user is None or session_user["type"] not in ("student", "indy"):
+        if session_user is None or session_user["type"] not in (
+            "student",
+            "indy",
+        ):
             raise PermissionDenied("Only students' attempts are recorded.")
         student = request.user.userprofile.student
 
@@ -271,7 +277,10 @@ class LevelMetricsView(SpaAPIView):
         level = cached_default_level(str(data["number"] + group["name_offset"]))
 
         klass = student.class_field
-        if klass is not None and level.locked_for_class.filter(id=klass.id).exists():
+        if (
+            klass is not None
+            and level.locked_for_class.filter(id=klass.id).exists()
+        ):
             raise PermissionDenied("This level is locked for your class.")
 
         score = data["score"]

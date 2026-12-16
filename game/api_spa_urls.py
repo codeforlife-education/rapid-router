@@ -6,7 +6,6 @@ prefixes that are dispatched to the frontend's own service.
 """
 
 from django.urls import path
-
 from game.views.api_spa import (
     CsrfCookieView,
     DefaultLevelLocksView,
