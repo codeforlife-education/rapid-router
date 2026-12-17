@@ -81,6 +81,9 @@ class Command(BaseCommand):
             "character_name",
         )
 
+        # Counted up front, so the summary can show every level was processed.
+        to_process = levels.count()
+
         converted = failed = with_warnings = 0
         failures: t.Dict[str, int] = {}
         failure_samples: t.Dict[str, t.List[str]] = {}
@@ -115,6 +118,11 @@ class Command(BaseCommand):
                 level.save(update_fields=["tilemap"])
 
         self.stdout.write("")
+        processed = converted + failed
+        self.stdout.write(
+            f"Processed {processed} of the {to_process} levels to process"
+            + ("." if processed == to_process else " - SOME WERE MISSED.")
+        )
         self.stdout.write(
             f"{'Would convert' if dry_run else 'Converted'} {converted} levels"
             f" ({with_warnings} with warnings); {failed} failed."
