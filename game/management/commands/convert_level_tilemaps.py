@@ -6,15 +6,19 @@ Usage:
     python manage.py convert_level_tilemaps [--dry-run] [--all] [--samples N]
 
 Only custom levels are converted: the default levels' tilemaps ship with the
-frontend. By default, only levels without a tilemap are converted, so the
-command can be stopped and run again. Levels that can't be converted are
-reported and left without a tilemap.
+frontend. Levels that can no longer be read are skipped: those whose owner
+was anonymised (deleting the owner's encryption key, so the level's name and
+texts can't be decrypted) and those with no owner (legacy's throwaway random
+levels, whose texts can't be decrypted either). By default, only levels
+without a tilemap are converted, so the command can be stopped and run
+again. Levels that can't be converted are reported and left without a
+tilemap.
 """
 
 import typing as t
 
 from django.core.management.base import BaseCommand
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from game.models import Level, LevelDecor
 from game.tilemap_converter import ConversionError, convert_level
 
@@ -60,6 +64,12 @@ class Command(BaseCommand):
         levels = Level.objects.filter(default=False)
         if not reconvert:
             levels = levels.filter(tilemap__isnull=True)
+        unreadable = Q(owner__isnull=True) | Q(owner__user__dek__isnull=True)
+        anonymised = levels.filter(
+            owner__isnull=False, owner__user__dek__isnull=True
+        ).count()
+        ownerless = levels.filter(owner__isnull=True).count()
+        levels = levels.exclude(unreadable)
         levels = levels.order_by("id").only(
             "id",
             "path",
@@ -108,6 +118,10 @@ class Command(BaseCommand):
         self.stdout.write(
             f"{'Would convert' if dry_run else 'Converted'} {converted} levels"
             f" ({with_warnings} with warnings); {failed} failed."
+        )
+        self.stdout.write(
+            f"Skipped {anonymised} levels with an anonymised owner and"
+            f" {ownerless} with no owner."
         )
         for title, counts in (("Failures", failures), ("Warnings", warnings)):
             if counts:

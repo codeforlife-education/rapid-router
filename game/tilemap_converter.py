@@ -528,7 +528,12 @@ def convert(
         tile = (source_tile[0] + step[0], source_tile[1] + step[1])
         side = SIDES[OPPOSITE[direction]]
         if (tile, side) in light_sides:
-            raise ConversionError(f"The {name} is a duplicate.")
+            # Legacy only ever obeys the first light for the same move.
+            warnings.append(
+                "Dropped a duplicate traffic light: legacy only obeyed the"
+                " first."
+            )
+            continue
         light_sides.add((tile, side))
         state = light.get("startingState")
         if state not in TRAFFIC_LIGHT_IDS:
