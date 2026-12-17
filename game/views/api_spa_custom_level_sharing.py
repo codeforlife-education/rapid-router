@@ -21,6 +21,8 @@ Where legacy left gaps, every check fails closed:
   ones, and silently skipped the rest. Here a request can only name people
   the user's sharing list offers, or nothing changes (400).
 - The owner isn't listed (legacy showed them as "shared").
+- A school student's level can't be unshared from their teacher, by anyone
+  (legacy let the student, or a teacher it was shared with, unshare it).
 """
 
 import typing as t
@@ -28,6 +30,7 @@ import typing as t
 from codeforlife.legacy.models import Student, Teacher
 from game.views.api_spa import SpaAPIView
 from game.views.api_spa_custom_levels import (
+    get_always_shared_user_id,
     get_custom_level,
     require_session_user,
 )
@@ -73,10 +76,12 @@ def get_sharing_refusal(user, level) -> t.Optional[str]:
 def get_recipient_groups(user, level) -> t.List[t.Dict[str, t.Any]]:
     """
     The people the user can share the level with, in groups, and whether
-    each already has it. Only active accounts, never the user or the owner.
+    each already has it. Each group is a class's students (kind "class") or
+    teachers (kind "teachers"). Only active accounts, never the user or the owner.
     """
 
     shared_ids = set(level.shared_with.values_list("id", flat=True))
+    always_shared_id = get_always_shared_user_id(level)
     excluded_ids = {user.id, level.owner.user_id}
 
     def people(users):
@@ -87,6 +92,9 @@ def get_recipient_groups(user, level) -> t.List[t.Dict[str, t.Any]]:
                     "id": person.id,
                     "name": make_into_username(person),
                     "shared": person.id in shared_ids,
+                    # Can't be unshared (a student's teacher).
+                    "always_shared": person.id == always_shared_id
+                    and person.id in shared_ids,
                 }
                 for person in users
                 if person.id not in excluded_ids
@@ -111,10 +119,15 @@ def get_recipient_groups(user, level) -> t.List[t.Dict[str, t.Any]]:
         teacher_user = klass.teacher.new_user
         if teacher_user.is_active:
             groups.append(
-                {"name": "Your teacher", "people": people([teacher_user])}
+                {
+                    "kind": "teachers",
+                    "name": "Your teacher",
+                    "people": people([teacher_user]),
+                }
             )
         groups.append(
             {
+                "kind": "class",
                 "name": f"Your class ({klass.name})",
                 "people": people(students_in(klass)),
             }
@@ -131,7 +144,13 @@ def get_recipient_groups(user, level) -> t.List[t.Dict[str, t.Any]]:
             name = klass.name
             if klass.teacher_id != teacher.id:
                 name += f" ({make_into_username(klass.teacher.new_user)})"
-            groups.append({"name": name, "people": people(students_in(klass))})
+            groups.append(
+                {
+                    "kind": "class",
+                    "name": name,
+                    "people": people(students_in(klass)),
+                }
+            )
 
         if teacher.school is not None:
             teachers = [
@@ -140,7 +159,13 @@ def get_recipient_groups(user, level) -> t.List[t.Dict[str, t.Any]]:
                     school=teacher.school, new_user__is_active=True
                 ).select_related("new_user")
             ]
-            groups.append({"name": "Teachers", "people": people(teachers)})
+            groups.append(
+                {
+                    "kind": "teachers",
+                    "name": "Teachers",
+                    "people": people(teachers),
+                }
+            )
 
     # Groups with nobody to share with aren't worth showing.
     return [group for group in groups if group["people"]]
@@ -202,6 +227,16 @@ class CustomLevelSharingView(SpaAPIView):
                 {
                     "recipients": [
                         "You can't share this level with some of them."
+                    ]
+                }
+            )
+
+        always_shared_id = get_always_shared_user_id(level)
+        if data["action"] == "unshare" and always_shared_id in recipient_ids:
+            raise ValidationError(
+                {
+                    "recipients": [
+                        "A student's level is always shared with their teacher."
                     ]
                 }
             )

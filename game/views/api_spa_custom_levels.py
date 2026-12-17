@@ -224,6 +224,18 @@ def can_open(user, level):
     return teaches_owner(user, level)
 
 
+def get_always_shared_user_id(level):
+    """
+    The user the level must always be shared with: a school student's class
+    teacher (who approves it). None for anyone else's level.
+    """
+
+    owner_student = getattr(level.owner, "student", None)
+    if owner_student is None or owner_student.class_field is None:
+        return None
+    return owner_student.class_field.teacher.new_user_id
+
+
 def get_custom_level(user, level_id):
     """The custom level the user may open, else 404."""
 
@@ -483,15 +495,19 @@ def save(request, level, data, created):
     level_management.set_decor(level, [])
     set_blocks(level, data["blockly_toolbox_block_types"])
 
+    # A school student's level is always shared with their teacher (see
+    # get_always_shared_user_id). Shared on every save, not only the first:
+    # it repairs levels unshared in legacy, and follows a student who moved
+    # class.
+    if is_school_student:
+        level.shared_with.add(owner_student.class_field.teacher.new_user)
+
     if created:
-        teacher = None
-        if is_school_student:
-            teacher = owner_student.class_field.teacher
-            # Admin teachers get it below, with the school's other admins.
-            if not teacher.is_admin:
-                level.shared_with.add(teacher.new_user)
-        else:
-            teacher = getattr(owner, "teacher", None)
+        teacher = (
+            owner_student.class_field.teacher
+            if is_school_student
+            else getattr(owner, "teacher", None)
+        )
 
         if teacher is not None and teacher.school is not None:
             admins = teacher.school.admins() or []
