@@ -13,6 +13,7 @@ from game.views.api_spa import (
     SessionView,
     login_required_redirect,
 )
+from game.views.api_spa_custom_level_sharing import CustomLevelSharingView
 from game.views.api_spa_custom_levels import (
     CustomLevelDetailView,
     CustomLevelListView,
@@ -40,6 +41,11 @@ urlpatterns = [
         "custom-levels/<int:level_id>/",
         CustomLevelDetailView.as_view(),
         name="api-spa-custom-level",
+    ),
+    path(
+        "custom-levels/<int:level_id>/sharing/",
+        CustomLevelSharingView.as_view(),
+        name="api-spa-custom-level-sharing",
     ),
     path(
         "login-required/",
