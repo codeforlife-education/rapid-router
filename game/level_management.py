@@ -178,6 +178,9 @@ def save_level(level, data):
         level.lesson = data.get("lesson")
     if data.get("hint") != None:
         level.hint = data.get("hint")
+    # The road or decor may have changed, so the new frontend's copy of the
+    # level must be converted again.
+    level.tilemap = None
 
     level.save()
 
