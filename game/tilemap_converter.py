@@ -6,11 +6,19 @@ frontend plays and edits (its `ExportedOrthogonalTilemap`).
 The mapping was worked out against the frontend's hand-made tilemaps of the
 128 default levels, and is checked against them the same way.
 
-Things the frontend has no equivalent for are dropped and reported as
-warnings rather than failing the conversion:
-- cow colours (the frontend has one cow) and legacy's random choice of how
-  many cows appear (a cow is placed on every tile a cow could appear on);
-- decor with no matching scenery ("cfc", "tile1" and "tile2").
+Things the frontend has no equivalent for are dropped or changed, and
+reported as warnings rather than failing the conversion:
+- brown cows become the frontend's one cow;
+- animals with no valid tile on the grid, which legacy never drew;
+- duplicate destinations (legacy made the house need one delivery per copy)
+  and destinations on the origin's tile (the frontend can't put a house on
+  the CFC's tile);
+- decor with no matching scenery ("cfc", "tile1", "tile2", and any name
+  legacy's editor wouldn't have saved).
+
+Legacy's game ignores a cow group's min/max cow count and shows an animal on
+every potential tile, so the frontend's level does too. Animals on the grass
+stay there, as in legacy, where the character never reaches them.
 
 A level that can't be drawn on the frontend's grid raises `ConversionError`.
 """
@@ -40,6 +48,15 @@ ROAD_IDS = {
     "dirt": {"straight": 6, "turn": 7, "t": 8, "cross": 9, "dead_end": 10},
 }
 COW_ID = 11
+PIGEON_ID = 12
+# Legacy animal type -> the frontend's animal ID. Legacy saves no type for
+# its oldest cows, which are white.
+ANIMAL_IDS = {
+    None: COW_ID,
+    "WHITE": COW_ID,
+    "BROWN": COW_ID,
+    "PIGEON": PIGEON_ID,
+}
 TRAFFIC_LIGHT_IDS = {"GREEN": 13, "RED": 14}
 CFC_IDS = {"warehouse": 18, "warehouse_snow": 19, "barn": 16}
 HOUSE_IDS = {"orange": 24, "snow_orange": 21, "straw": 25, "blue": 23}
@@ -232,6 +249,12 @@ DECOR_SIZES = {
 class ConversionError(ValueError):
     """The level can't be drawn on the frontend's grid."""
 
+    def __init__(self, message: str, value: t.Any = None):
+        super().__init__(message)
+        # The stored value at fault, if there's one worth showing (e.g. text
+        # that isn't valid JSON).
+        self.value = value
+
 
 @dataclass
 class Conversion:
@@ -257,7 +280,9 @@ def _load(value: t.Any, name: str):
     try:
         return json.loads(value)
     except ValueError as error:
-        raise ConversionError(f"The {name} isn't valid JSON.") from error
+        raise ConversionError(
+            f"The {name} isn't valid JSON.", value=value
+        ) from error
 
 
 def _tile(coordinate: t.Any, name: str) -> t.Tuple[int, int]:
@@ -363,11 +388,17 @@ def _house_variant(directions: t.Set[str]):
     return "top"
 
 
-def _cow_variant(directions: t.Set[str]):
+def _animal_variant(directions: t.Set[str]):
     """
-    Which way a cow faces on its road tile, as the frontend's own levels place
-    them: along a straight road or dead end, and across a turn.
+    Which way an animal faces on its tile, as the frontend's own levels place
+    them: along a straight road or dead end, and across a turn. On the grass
+    (no directions), it faces up: legacy drew off-road animals unrotated.
+
+    The frontend names each variant by the way the animal faces, so the same
+    variant works for cows and pigeons.
     """
+    if not directions:
+        return "top"
     if len(directions) == 2 and frozenset(directions) in CORNERS:
         return CORNERS[frozenset(directions)]
     if directions & {"N", "S"} and not directions & {"E", "W"}:
@@ -375,14 +406,11 @@ def _cow_variant(directions: t.Set[str]):
     return "top"
 
 
-def _int(value: t.Any, name: str, minimum: int = 0):
+def _int(value: t.Any, name: str):
     try:
-        number = int(value)
+        return int(value)
     except (TypeError, ValueError) as error:
         raise ConversionError(f"The {name} isn't a number.") from error
-    if number < minimum:
-        raise ConversionError(f"The {name} is less than {minimum}.")
-    return number
 
 
 def convert(
@@ -453,11 +481,17 @@ def convert(
     for index, coordinate in enumerate(destinations):
         tile = road_tile(coordinate, f"destination {index + 1}")
         if tile == origin_tile:
-            raise ConversionError(
-                f"Destination {index + 1} is on the origin's tile."
+            warnings.append(
+                "Dropped a destination on the origin's tile: the frontend"
+                " can't put a house on the CFC's tile."
             )
+            continue
         if tile in destination_tiles:
-            raise ConversionError(f"Destination {index + 1} is a duplicate.")
+            warnings.append(
+                "Merged a duplicate destination: legacy needed one delivery"
+                " per copy; the frontend's house needs one."
+            )
+            continue
         destination_tiles.append(tile)
         endpoints.append(
             _road_object(
@@ -466,6 +500,8 @@ def convert(
                 tile,
             )
         )
+    if not destination_tiles:
+        raise ConversionError("The level has no destination off the origin.")
 
     # Obstacles.
     obstacles = []
@@ -497,6 +533,10 @@ def convert(
         state = light.get("startingState")
         if state not in TRAFFIC_LIGHT_IDS:
             raise ConversionError(f"The {name} has no valid starting colour.")
+        # Any whole numbers are kept as they are, even 0 or negative ones (the
+        # legacy editor always wrote 3, 3 and 0, but other saves didn't): the
+        # frontend's lights count time exactly as legacy's do, so they behave
+        # the same.
         obstacles.append(
             _road_object(
                 TRAFFIC_LIGHT_IDS[state],
@@ -507,16 +547,14 @@ def convert(
                         "name": "redDuration",
                         "type": "int",
                         "value": _int(
-                            light.get("redDuration"), f"{name}'s red time", 1
+                            light.get("redDuration"), f"{name}'s red time"
                         ),
                     },
                     {
                         "name": "greenDuration",
                         "type": "int",
                         "value": _int(
-                            light.get("greenDuration"),
-                            f"{name}'s green time",
-                            1,
+                            light.get("greenDuration"), f"{name}'s green time"
                         ),
                     },
                     {
@@ -533,34 +571,42 @@ def convert(
     cows = _load(cows, "cows") or []
     if not isinstance(cows, list):
         raise ConversionError("The cows aren't valid.")
-    cow_tiles: t.List[t.Tuple[int, int]] = []
+    # Legacy shows an animal on every potential tile of every group: it never
+    # uses a group's min/max count.
+    animal_tiles: t.Set[t.Tuple[int, int]] = set()
     for group_index, group in enumerate(cows):
         if not isinstance(group, dict):
             raise ConversionError(f"Cow group {group_index + 1} isn't valid.")
+        animal_type = group.get("type")
+        if animal_type not in ANIMAL_IDS:
+            warnings.append("Drew an unknown animal type as a cow.")
+        elif animal_type == "BROWN":
+            warnings.append("Drew brown cows as the frontend's one cow.")
+        gid = ANIMAL_IDS.get(animal_type, COW_ID)
         coordinates = group.get("potentialCoordinates") or []
-        if group.get("minCows") != group.get("maxCows") or group.get(
-            "maxCows"
-        ) != len(coordinates):
-            warnings.append(
-                f"Cow group {group_index + 1} showed"
-                f" {group.get('minCows')}-{group.get('maxCows')} cows at random"
-                f" from {len(coordinates)} places; placed one at each."
-            )
-        if group.get("type") not in (None, "WHITE"):
-            warnings.append(
-                f"Cow group {group_index + 1} was {group.get('type')}; the"
-                " frontend has one cow."
-            )
+        if not isinstance(coordinates, list):
+            raise ConversionError(f"Cow group {group_index + 1} isn't valid.")
         for coordinate in coordinates:
-            tile = road_tile(
-                [(coordinate or {}).get("x"), (coordinate or {}).get("y")],
-                f"cow in group {group_index + 1}",
-            )
-            if tile in cow_tiles:
+            # Legacy draws nothing for an animal it can't place on the map.
+            if not isinstance(coordinate, dict):
+                warnings.append("Dropped an animal with no valid tile.")
                 continue
-            cow_tiles.append(tile)
+            try:
+                tile = _tile(
+                    [coordinate.get("x"), coordinate.get("y")], "animal"
+                )
+            except ConversionError:
+                warnings.append("Dropped an animal with no valid tile.")
+                continue
+            # The frontend has one obstacle per tile; legacy drew a second
+            # animal on the same tile over the first.
+            if tile in animal_tiles:
+                continue
+            animal_tiles.add(tile)
             obstacles.append(
-                _road_object(COW_ID, _cow_variant(connections[tile]), tile)
+                _road_object(
+                    gid, _animal_variant(connections.get(tile, set())), tile
+                )
             )
 
     # Scenery.
@@ -609,7 +655,9 @@ def convert(
                 {"objects": scenery},
             ],
         },
-        warnings=warnings,
+        # Each kind of warning once per level, so the backfill's summary
+        # counts levels rather than items.
+        warnings=list(dict.fromkeys(warnings)),
     )
 
 

@@ -3,7 +3,7 @@ Converts custom levels into the new Rapid Router frontend's tilemap format
 and stores the result in `Level.tilemap`.
 
 Usage:
-    python manage.py convert_level_tilemaps [--dry-run] [--all]
+    python manage.py convert_level_tilemaps [--dry-run] [--all] [--samples N]
 
 Only custom levels are converted: the default levels' tilemaps ship with the
 frontend. By default, only levels without a tilemap are converted, so the
@@ -17,6 +17,9 @@ from django.core.management.base import BaseCommand
 from django.db.models import Prefetch
 from game.models import Level, LevelDecor
 from game.tilemap_converter import ConversionError, convert_level
+
+# How much of a sample value to show.
+SAMPLE_LENGTH = 80
 
 
 class Command(BaseCommand):
@@ -34,8 +37,26 @@ class Command(BaseCommand):
             dest="reconvert",
             help="Convert levels again even if they already have a tilemap.",
         )
+        parser.add_argument(
+            "--samples",
+            type=int,
+            default=0,
+            metavar="N",
+            help=(
+                "In the summary, show up to N failed levels for each failure,"
+                " with the start of the stored value at fault where there's"
+                " one (e.g. text that isn't valid JSON)."
+            ),
+        )
 
-    def handle(self, *args, dry_run: bool, reconvert: bool, **options):
+    def handle(
+        self,
+        *args,
+        dry_run: bool,
+        reconvert: bool,
+        samples: int,
+        **options,
+    ):
         levels = Level.objects.filter(default=False)
         if not reconvert:
             levels = levels.filter(tilemap__isnull=True)
@@ -52,6 +73,7 @@ class Command(BaseCommand):
 
         converted = failed = with_warnings = 0
         failures: t.Dict[str, int] = {}
+        failure_samples: t.Dict[str, t.List[str]] = {}
         warnings: t.Dict[str, int] = {}
         for level in levels.prefetch_related(
             Prefetch(
@@ -62,7 +84,11 @@ class Command(BaseCommand):
                 conversion = convert_level(level)
             except ConversionError as error:
                 failed += 1
-                failures[str(error)] = failures.get(str(error), 0) + 1
+                message = str(error)
+                failures[message] = failures.get(message, 0) + 1
+                level_samples = failure_samples.setdefault(message, [])
+                if len(level_samples) < samples:
+                    level_samples.append(self.sample(level.id, error.value))
                 self.stdout.write(f"Level {level.id}: FAILED: {error}")
                 continue
 
@@ -90,3 +116,17 @@ class Command(BaseCommand):
                     counts.items(), key=lambda item: -item[1]
                 ):
                     self.stdout.write(f"  {count} x {message}")
+                    for sample in failure_samples.get(message, []):
+                        self.stdout.write(f"      e.g. {sample}")
+
+    @staticmethod
+    def sample(level_id: int, value: t.Any):
+        """A failed level, and the start of its value at fault, if any."""
+        if value is None:
+            return f"level {level_id}"
+        text = str(value)
+        # repr, so the value is shown exactly and never interpreted.
+        return (
+            f"level {level_id} ({len(text)} characters):"
+            f" {text[:SAMPLE_LENGTH]!r}"
+        )
