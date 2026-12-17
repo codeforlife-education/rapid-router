@@ -13,6 +13,10 @@ from game.views.api_spa import (
     SessionView,
     login_required_redirect,
 )
+from game.views.api_spa_custom_levels import (
+    CustomLevelDetailView,
+    CustomLevelListView,
+)
 
 urlpatterns = [
     path("csrf/cookie/", CsrfCookieView.as_view(), name="api-spa-csrf-cookie"),
@@ -26,6 +30,16 @@ urlpatterns = [
         "level-metrics/",
         LevelMetricsView.as_view(),
         name="api-spa-level-metrics",
+    ),
+    path(
+        "custom-levels/",
+        CustomLevelListView.as_view(),
+        name="api-spa-custom-levels",
+    ),
+    path(
+        "custom-levels/<int:level_id>/",
+        CustomLevelDetailView.as_view(),
+        name="api-spa-custom-level",
     ),
     path(
         "login-required/",

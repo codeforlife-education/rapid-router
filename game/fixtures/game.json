@@ -208,6 +208,14 @@
     }
   },
   {
+    "model": "game.block",
+    "pk": 29,
+    "fields": {
+      "type": "pigeon_crossing",
+      "block_type": 2
+    }
+  },
+  {
     "model": "game.episode",
     "pk": 1,
     "fields": {

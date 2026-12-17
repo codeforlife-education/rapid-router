@@ -12,15 +12,18 @@ texts can't be decrypted) and those with no owner (legacy's throwaway random
 levels, whose texts can't be decrypted either). By default, only levels
 without a tilemap are converted, so the command can be stopped and run
 again. Levels that can't be converted are reported and left without a
-tilemap.
+tilemap. Levels that convert, but that the new editor's save would refuse
+(see game/tilemap_validation.py), are reported as warnings.
 """
 
+import re
 import typing as t
 
 from django.core.management.base import BaseCommand
 from django.db.models import Prefetch, Q
 from game.models import Level, LevelDecor
 from game.tilemap_converter import ConversionError, convert_level
+from game.tilemap_validation import TilemapError, validate_tilemap
 
 # How much of a sample value to show.
 SAMPLE_LENGTH = 80
@@ -106,9 +109,20 @@ class Command(BaseCommand):
                 continue
 
             converted += 1
-            if conversion.warnings:
+            level_warnings = list(conversion.warnings)
+            # The owner can open the level in the new editor, but saving it
+            # again would be refused until they fix this.
+            try:
+                validate_tilemap(conversion.tilemap)
+            except TilemapError as error:
+                # Without the item's number, so the summary groups them.
+                level_warnings.append(
+                    "The new editor won't save it as is: "
+                    + re.sub(r"\d+", "N", str(error))
+                )
+            if level_warnings:
                 with_warnings += 1
-                for warning in conversion.warnings:
+                for warning in level_warnings:
                     warnings[warning] = warnings.get(warning, 0) + 1
                     self.stdout.write(f"Level {level.id}: warning: {warning}")
 

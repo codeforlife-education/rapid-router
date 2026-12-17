@@ -224,32 +224,47 @@ def get_max_score(level):
     """
     The most a run of the level can score: the route score is out of 20 for the
     first 12 levels and out of 10 otherwise, and the algorithm score is out of
-    10. Either can be disabled.
+    10. Either can be disabled. Custom levels have no model solution, so no
+    algorithm score (the legacy editor also disables it when saving).
     """
 
     route = 0 if level.disable_route_score else (20 if level.id < 13 else 10)
-    algorithm = 0 if level.disable_algorithm_score else 10
+    algorithm = 0 if level.disable_algorithm_score or not level.default else 10
     return route + algorithm
 
 
 class LevelMetricsSerializer(serializers.Serializer):
-    group = serializers.ChoiceField(choices=list(DEFAULT_LEVEL_GROUPS))
-    number = serializers.IntegerField(min_value=1)
+    """A default level (group and number) or a custom level (its id)."""
+
+    group = serializers.ChoiceField(
+        choices=list(DEFAULT_LEVEL_GROUPS), required=False
+    )
+    number = serializers.IntegerField(min_value=1, required=False)
+    custom_level = serializers.IntegerField(min_value=1, required=False)
     score = serializers.IntegerField(min_value=0)
     time_spent = serializers.IntegerField(min_value=0)
 
     def validate(self, attrs):
-        group = DEFAULT_LEVEL_GROUPS[attrs["group"]]
-        if attrs["number"] > group["max_number"]:
+        is_default = "group" in attrs or "number" in attrs
+        if is_default == ("custom_level" in attrs):
             raise ValidationError(
-                {"number": [f"Must be at most {group['max_number']}."]}
+                "Must have either a group and a number, or a custom_level."
             )
+
+        if is_default:
+            if "group" not in attrs or "number" not in attrs:
+                raise ValidationError("Must have both a group and a number.")
+            group = DEFAULT_LEVEL_GROUPS[attrs["group"]]
+            if attrs["number"] > group["max_number"]:
+                raise ValidationError(
+                    {"number": [f"Must be at most {group['max_number']}."]}
+                )
         return attrs
 
 
 class LevelMetricsView(SpaAPIView):
     """
-    Records a student's attempt at a default level: adds to their LevelMetrics
+    Records a student's attempt at a level: adds to their LevelMetrics
     for the level (attempt count, time spent and, if beaten, top score) and to
     the level's DailyActivity count. The SPA sends every run, with a score of 0
     if the level wasn't completed.
@@ -258,6 +273,9 @@ class LevelMetricsView(SpaAPIView):
     saved unless every check passes: 403 for anyone else or for a level locked
     for the student's class, 400 for an unknown group, a number or score out
     of range or a negative time, and 404 for a level that doesn't exist.
+
+    A custom level counts only if the student may open it (as the custom
+    level page checks, see api_spa_custom_levels.py); otherwise 404.
     """
 
     def post(self, request):
@@ -273,15 +291,24 @@ class LevelMetricsView(SpaAPIView):
             raise PermissionDenied("Only students' attempts are recorded.")
         student = request.user.userprofile.student
 
-        group = DEFAULT_LEVEL_GROUPS[data["group"]]
-        level = cached_default_level(str(data["number"] + group["name_offset"]))
+        if "custom_level" in data:
+            # Imported here: that module builds on this one.
+            from game.views.api_spa_custom_levels import get_custom_level
 
-        klass = student.class_field
-        if (
-            klass is not None
-            and level.locked_for_class.filter(id=klass.id).exists()
-        ):
-            raise PermissionDenied("This level is locked for your class.")
+            # Also refuses levels locked for the student's class.
+            level = get_custom_level(request.user, data["custom_level"])
+        else:
+            group = DEFAULT_LEVEL_GROUPS[data["group"]]
+            level = cached_default_level(
+                str(data["number"] + group["name_offset"])
+            )
+
+            klass = student.class_field
+            if (
+                klass is not None
+                and level.locked_for_class.filter(id=klass.id).exists()
+            ):
+                raise PermissionDenied("This level is locked for your class.")
 
         score = data["score"]
         max_score = get_max_score(level)
